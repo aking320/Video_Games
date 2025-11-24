@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Gravity Ball</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+            user-select: none;
+            touch-action: manipulation;
+        }
+        
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        #gameContainer {
+            position: relative;
+            width: 390px;
+            height: 844px;
+            background: #1a1a2e;
+            overflow: hidden;
+            border-radius: 20px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0,0,0,0.9);
+            z-index: 10;
+        }
+        
+        .title {
+            color: white;
+            font-size: 48px;
+            font-weight: bold;
+            margin-bottom: 30px;
+            text-align: center;
+        }
+        
+        .subtitle {
+            color: #ccc;
+            font-size: 24px;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+        
+        .score {
+            color: #ff4444;
+            font-size: 36px;
+            margin-bottom: 30px;
+        }
+        
+        .instruction {
+            color: #888;
+            font-size: 18px;
+            text-align: center;
+            margin-top: 40px;
+        }
+        
+        .hidden {
+            display: none;
+        }
+        
+        #fpsCounter {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-size: 12px;
+            z-index: 5;
+            background: rgba(0,0,0,0.5);
+            padding: 2px 6px;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="390" height="844"></canvas>
+        <div id="fpsCounter">FPS: 60</div>
+        
+        <!-- Start Screen -->
+        <div id="startScreen" class="screen">
+            <div class="title">GRAVITY BALL</div>
+            <div class="subtitle">Tap anywhere to start</div>
+            <div class="instruction">Tap to jump and change direction</div>
+        </div>
+        
+        <!-- Game Over Screen -->
+        <div id="gameOverScreen" class="screen hidden">
+            <div class="title">GAME OVER</div>
+            <div class="score" id="finalScore">Score: 0</div>
+            <div class="subtitle">Tap to play again</div>
+        </div>
+    </div>
+
+    <script>
+        // ===============================================================
+        // GAME CONSTANTS AND VARIABLES
+        // ===============================================================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScore = document.getElementById('finalScore');
+        const fpsCounter = document.getElementById('fpsCounter');
+
+        // Game constants - MATCHING PYTHON EXACTLY
+        const WIDTH = 390;
+        const HEIGHT = 844;
+        const RADIUS = 20;
+        const GRAVITY = 0.25;
+        const HORIZONTAL_SPEED = 4;
+        const JUMP_VELOCITY = -7;
+        const CEILING_FLOOR_OFFSET = 83;
+
+        // Frame rate control
+        const TARGET_FPS = 60;
+        const FRAME_TIME = 1000 / TARGET_FPS; // 16.67ms per frame
+        
+        // Game state
+        let gameState = "START"; // START, PLAY, GAME_OVER
+        let x = WIDTH / 2;
+        let y = HEIGHT / 2;
+        let verticalSpeed = 0;
+        let direction = 1; // 1 = right, -1 = left
+        let score = 0;
+        let hue = 0;
+
+        // Spike data
+        let leftSpikes = [];
+        let rightSpikes = [];
+        let showLeftSpikes = false;
+        let showRightSpikes = true;
+
+        // Difficulty settings
+        const SPIKE_TIERS = {0: 1, 5: 2, 12: 3, 16: 4, 28: 4, 34: 5, 50: 6, 70: 7, 88: 8, 100: 9};
+        const MOVEMENT_SCORE_THRESHOLD = 16;
+        const MOVING_SPIKE_FRACTION = 0.5;
+        const SPIKE_MOVE_SPEED = 1.0;
+
+        // Frame rate tracking
+        let lastTime = 0;
+        let accumulator = 0;
+        let frames = 0;
+        let fps = 60;
+        let lastFpsUpdate = 0;
+
+        // ===============================================================
+        // UTILITY FUNCTIONS
+        // ===============================================================
+        function hslToRgb(h, s, l) {
+            let r, g, b;
+            if (s === 0) {
+                r = g = b = l;
+            } else {
+                const hue2rgb = (p, q, t) => {
+                    if (t < 0) t += 1;
+                    if (t > 1) t -= 1;
+                    if (t < 1/6) return p + (q - p) * 6 * t;
+                    if (t < 1/2) return q;
+                    if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+                    return p;
+                };
+                
+                const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+                const p = 2 * l - q;
+                r = hue2rgb(p, q, h + 1/3);
+                g = hue2rgb(p, q, h);
+                b = hue2rgb(p, q, h - 1/3);
+            }
+            return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+        }
+
+        function getSpikeCount(score) {
+            let num = 1;
+            for (const [threshold, count] of Object.entries(SPIKE_TIERS)) {
+                if (score >= parseInt(threshold)) {
+                    num = count;
+                } else {
+                    break;
+                }
+            }
+            return num;
+        }
+
+        // ===============================================================
+        // SPIKE MANAGEMENT
+        // ===============================================================
+        function makeSideSpikes(count) {
+            const leftData = [];
+            const rightData = [];
+            if (count <= 0) return [leftData, rightData];
+            
+            const usableHeight = HEIGHT - 166;
+            const step = usableHeight / count;
+            
+            // Determine moving spikes
+            const movingIndices = [];
+            if (score >= MOVEMENT_SCORE_THRESHOLD) {
+                const movingCount = Math.max(1, Math.floor(count * MOVING_SPIKE_FRACTION));
+                for (let i = 0; i < movingCount; i++) {
+                    movingIndices.push(Math.floor(Math.random() * count));
+                }
+            }
+
+            for (let i = 0; i < count; i++) {
+                const centerY = 83 + (i + 0.5) * step + (Math.random() * step/2 - step/4);
+                const spikeY = Math.floor(centerY - 16);
+                
+                const isMoving = movingIndices.includes(i);
+                const moveDir = isMoving ? (Math.random() > 0.5 ? 1 : -1) : 0;
+                
+                // Left spike (pointing right)
+                leftData.push({
+                    points: [[0, spikeY], [0, spikeY + 33], [33, spikeY + 16]],
+                    isMoving: isMoving,
+                    moveDir: moveDir,
+                    y: spikeY
+                });
+                
+                // Right spike (pointing left)
+                rightData.push({
+                    points: [[WIDTH, spikeY], [WIDTH, spikeY + 33], [WIDTH - 33, spikeY + 16]],
+                    isMoving: isMoving,
+                    moveDir: moveDir,
+                    y: spikeY
+                });
+            }
+            
+            return [leftData, rightData];
+        }
+
+        function generateSideSpikes() {
+            const spikeCount = getSpikeCount(score);
+            [leftSpikes, rightSpikes] = makeSideSpikes(spikeCount);
+        }
+
+        function updateMovingSpikes() {
+            function updateSpikeSet(spikes) {
+                spikes.forEach(spike => {
+                    if (spike.isMoving) {
+                        const move = spike.moveDir * SPIKE_MOVE_SPEED;
+                        spike.y += move;
+                        
+                        // Update all points
+                        spike.points = spike.points.map(point => [point[0], point[1] + move]);
+                        
+                        // Bounce logic
+                        if (spike.y + 33 >= HEIGHT - CEILING_FLOOR_OFFSET) {
+                            spike.moveDir = -1;
+                        } else if (spike.y <= CEILING_FLOOR_OFFSET) {
+                            spike.moveDir = 1;
+                        }
+                    }
+                });
+            }
+            
+            updateSpikeSet(leftSpikes);
+            updateSpikeSet(rightSpikes);
+        }
+
+        // ===============================================================
+        // GAME LOGIC
+        // ===============================================================
+        function resetGame() {
+            x = WIDTH / 2;
+            y = HEIGHT / 2;
+            verticalSpeed = 0;
+            direction = 1;
+            score = 0;
+            showLeftSpikes = false;
+            showRightSpikes = true;
+            generateSideSpikes();
+            gameState = "PLAY";
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+        }
+
+        function handleTap() {
+            if (gameState === "PLAY") {
+                verticalSpeed = JUMP_VELOCITY;
+            } else {
+                resetGame();
+            }
+        }
+
+        function checkCollision() {
+            // Create ball bounding circle
+            const ballLeft = x - RADIUS;
+            const ballRight = x + RADIUS;
+            const ballTop = y - RADIUS;
+            const ballBottom = y + RADIUS;
+            
+            // Check ceiling and floor
+            if (ballTop <= CEILING_FLOOR_OFFSET || ballBottom >= HEIGHT - CEILING_FLOOR_OFFSET) {
+                return true;
+            }
+            
+            // Check active spikes
+            const activeSpikes = showLeftSpikes ? leftSpikes : rightSpikes;
+            
+            for (const spike of activeSpikes) {
+                // Simple bounding box check between ball and spike triangle
+                const spikePoints = spike.points;
+                const spikeLeft = Math.min(spikePoints[0][0], spikePoints[1][0], spikePoints[2][0]);
+                const spikeRight = Math.max(spikePoints[0][0], spikePoints[1][0], spikePoints[2][0]);
+                const spikeTop = Math.min(spikePoints[0][1], spikePoints[1][1], spikePoints[2][1]);
+                const spikeBottom = Math.max(spikePoints[0][1], spikePoints[1][1], spikePoints[2][1]);
+                
+                // Basic AABB collision
+                if (ballRight > spikeLeft && ballLeft < spikeRight && 
+                    ballBottom > spikeTop && ballTop < spikeBottom) {
+                    return true;
+                }
+            }
+            
+            return false;
+        }
+
+        function updateGame(deltaTime) {
+            if (gameState !== "PLAY") return;
+            
+            // Apply physics - using fixed timestep for consistency
+            verticalSpeed += GRAVITY;
+            y += verticalSpeed;
+            x += direction * HORIZONTAL_SPEED;
+            
+            // Update moving spikes
+            if (score >= MOVEMENT_SCORE_THRESHOLD) {
+                updateMovingSpikes();
+            }
+            
+            // Wall collision and scoring
+            let changed = false;
+            if (x - RADIUS <= 0) {
+                x = RADIUS;
+                direction = 1;
+                score++;
+                showLeftSpikes = false;
+                showRightSpikes = true;
+                changed = true;
+            } else if (x + RADIUS >= WIDTH) {
+                x = WIDTH - RADIUS;
+                direction = -1;
+                score++;
+                showLeftSpikes = true;
+                showRightSpikes = false;
+                changed = true;
+            }
+            
+            if (changed) {
+                generateSideSpikes();
+            }
+            
+            // Check for collisions
+            if (checkCollision()) {
+                gameState = "GAME_OVER";
+                finalScore.textContent = `Score: ${score}`;
+                gameOverScreen.classList.remove('hidden');
+            }
+        }
+
+        // ===============================================================
+        // RENDERING
+        // ===============================================================
+        function drawBackground() {
+            // Cycle hue for background color - SLOWER to match Python
+            hue = (hue + 0.001) % 1; // Reduced from 0.0015 to slow down color cycling
+            const [r, g, b] = hslToRgb(hue, 0.45, 0.75);
+            ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+            
+            // Draw ceiling and floor
+            ctx.fillStyle = 'black';
+            ctx.fillRect(0, 0, WIDTH, CEILING_FLOOR_OFFSET);
+            ctx.fillRect(0, HEIGHT - CEILING_FLOOR_OFFSET, WIDTH, CEILING_FLOOR_OFFSET);
+        }
+
+        function drawSpikes() {
+            ctx.fillStyle = 'black';
+            
+            // Draw static top and bottom spikes (simplified)
+            const topSpikeCount = 7;
+            const gap = (WIDTH - (topSpikeCount * 33)) / (topSpikeCount + 1);
+            
+            for (let i = 0; i < topSpikeCount; i++) {
+                const x0 = gap + i * (33 + gap);
+                // Top spikes
+                ctx.beginPath();
+                ctx.moveTo(x0, 83);
+                ctx.lineTo(x0 + 33, 83);
+                ctx.lineTo(x0 + 16.5, 83 + 33);
+                ctx.closePath();
+                ctx.fill();
+                
+                // Bottom spikes
+                ctx.beginPath();
+                ctx.moveTo(x0, HEIGHT - 83);
+                ctx.lineTo(x0 + 33, HEIGHT - 83);
+                ctx.lineTo(x0 + 16.5, HEIGHT - 83 - 33);
+                ctx.closePath();
+                ctx.fill();
+            }
+            
+            // Draw side spikes
+            const activeSpikes = showLeftSpikes ? leftSpikes : rightSpikes;
+            activeSpikes.forEach(spike => {
+                ctx.beginPath();
+                ctx.moveTo(spike.points[0][0], spike.points[0][1]);
+                ctx.lineTo(spike.points[1][0], spike.points[1][1]);
+                ctx.lineTo(spike.points[2][0], spike.points[2][1]);
+                ctx.closePath();
+                ctx.fill();
+            });
+        }
+
+        function drawBall() {
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(x, y, RADIUS, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function drawScore() {
+            ctx.fillStyle = 'black';
+            ctx.font = 'bold 40px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(score.toString(), WIDTH / 2, 40);
+        }
+
+        function drawGame() {
+            drawBackground();
+            drawSpikes();
+            drawBall();
+            drawScore();
+        }
+
+        function updateFPS(currentTime) {
+            frames++;
+            if (currentTime - lastFpsUpdate >= 1000) {
+                fps = Math.round((frames * 1000) / (currentTime - lastFpsUpdate));
+                fpsCounter.textContent = `FPS: ${fps}`;
+                frames = 0;
+                lastFpsUpdate = currentTime;
+            }
+        }
+
+        function gameLoop(currentTime) {
+            // Initialize lastTime on first frame
+            if (!lastTime) {
+                lastTime = currentTime;
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+            
+            // Calculate delta time
+            let deltaTime = currentTime - lastTime;
+            lastTime = currentTime;
+            
+            // Update FPS counter
+            updateFPS(currentTime);
+            
+            // Accumulate the time that hasn't been simulated yet
+            accumulator += deltaTime;
+            
+            // Fixed timestep update - only update at 60 FPS
+            while (accumulator >= FRAME_TIME) {
+                updateGame(FRAME_TIME);
+                accumulator -= FRAME_TIME;
+            }
+            
+            // Always draw, but only after updates
+            drawGame();
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ===============================================================
+        // EVENT LISTENERS AND INITIALIZATION
+        // ===============================================================
+        canvas.addEventListener('click', handleTap);
+        canvas.addEventListener('touchstart', function(e) {
+            e.preventDefault();
+            handleTap();
+        }, { passive: false });
+
+        startScreen.addEventListener('click', handleTap);
+        startScreen.addEventListener('touchstart', function(e) {
+            e.preventDefault();
+            handleTap();
+        }, { passive: false });
+
+        gameOverScreen.addEventListener('click', handleTap);
+        gameOverScreen.addEventListener('touchstart', function(e) {
+            e.preventDefault();
+            handleTap();
+        }, { passive: false });
+
+        // Initialize the game
+        generateSideSpikes();
+        
+        // Add loading delay to ensure everything is ready
+        setTimeout(() => {
+            requestAnimationFrame(gameLoop);
+        }, 100);
+    </script>
+</body>
+</html>
